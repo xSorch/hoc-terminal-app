@@ -192,6 +192,7 @@ function updateTray() {
         Menu.buildFromTemplate([
             ...(S.trayStatus ? [{ label: status.pnl ? `Today ${status.pnl}` : "No trades today", enabled: false }, { label: status.session || "No session open", enabled: false }, { type: "separator" }] : []),
             { label: "Open HOC Terminal", click: () => showWindow() },
+            { label: "New window", click: () => newWindow() },
             { type: "separator" },
             { label: "Quit HOC Terminal", click: () => ((quitting = true), app.quit()) },
         ])
@@ -411,6 +412,24 @@ function chartWindow(id, b, path) {
     loadGuard(w);
     w.loadURL(`${HOME}${pg}?ws=${id}`);
     return true;
+}
+// 1.15 (Dec 17, Henrich: "a new window thing when u right click the app in the windows bar like claude"): New window from
+// the taskbar icon's right-click menu (Windows jump list), the Dock icon's menu (Mac), the tray menu and File › New Window.
+// It opens the terminal home in the next free window slot (2–8 first; 9 last), like the terminal's own Windows menu.
+function newWindow() {
+    if (!win || win.isDestroyed()) return showWindow();
+    const free = ["2", "3", "4", "5", "6", "7", "8", "9"].find((k) => !(chartWins.get(k) && !chartWins.get(k).isDestroyed()));
+    if (!free) return showWindow();
+    return chartWindow(free, null, "/");
+}
+function newWindowMenus() {
+    try {
+        if (process.platform === "win32")
+            app.setUserTasks([{ program: process.execPath, arguments: "--new-window", iconPath: process.execPath, iconIndex: 0, title: "New window", description: "Open another HOC Terminal window" }]);
+        if (IS_MAC && app.dock) app.dock.setMenu(Menu.buildFromTemplate([{ label: "New Window", click: () => newWindow() }]));
+    } catch {
+        /* older systems: the File menu still has it */
+    }
 }
 // the window an IPC message came from (the main window or a chart window)
 const winOf = (e) => {
@@ -729,6 +748,8 @@ function buildMenu() {
         {
             label: "File",
             submenu: [
+                { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => newWindow() },
+                { type: "separator" },
                 { label: "Home", accelerator: "CmdOrCtrl+Shift+H", click: () => go("/") },
                 { label: "Journal", click: () => go("/journal") },
                 { label: "Backtesting", click: () => go("/backtesting") },
@@ -763,7 +784,7 @@ function buildMenu() {
 // one window only: opening the app again shows it
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-    app.on("second-instance", () => showWindow());
+    app.on("second-instance", (e, argv) => (Array.isArray(argv) && argv.includes("--new-window") ? newWindow() : showWindow()));
     app.on("before-quit", () => (quitting = true));
     app.whenReady().then(() => {
         loadSettings();
@@ -777,6 +798,7 @@ else {
         handlePermissions();
         handleIpc();
         buildMenu();
+        newWindowMenus();
         createWindow(!launchedHidden());
         updateTray();
         app.on("activate", () => showWindow());
